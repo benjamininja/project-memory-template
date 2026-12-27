@@ -1,10 +1,10 @@
 - id: check-in-hygiene
-  name: check-in hygiene (project-memory-template scaffold)
+  name: check-in hygiene (project memory files)
   description: >-
-    Blocks a commit that leaves a copied template placeholder unfilled
+    Blocks a commit, or a range of commits, that leaves template placeholder
+    text unfilled
     (CLAUDE.md/PLAN.md/GLOSSARY.md/CONTEXT.md/.claude/memory/MEMORY.md/docs/adr/*.md),
-    or that introduces a dangling reference from CLAUDE.md/README.md to a
-    scaffold file that no longer exists.
+    or a relative link in CLAUDE.md/README.md to a file that does not exist.
   entry: check-in-hygiene
   language: python
   pass_filenames: false

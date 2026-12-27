@@ -266,6 +266,56 @@ def test_unknown_ref_fails_the_run(repo, monkeypatch):
         hyg.main()
 
 
+def add_entry(root, mode, sha, rel):
+    """Put a symlink or submodule into the index without needing one on disk."""
+    git(root, "update-index", "--add", "--cacheinfo", f"{mode},{sha},{rel}")
+
+
+def add_symlink(root, rel, target):
+    sha = subprocess.run(
+        ["git", "hash-object", "-w", "--stdin"],
+        cwd=root, check=True, capture_output=True, input=target.encode(),
+    ).stdout.decode().strip()
+    add_entry(root, "120000", sha, rel)
+
+
+def test_range_follows_a_symlinked_memory_file(repo, monkeypatch, capsys):
+    base = commit(repo, {})
+    add_symlink(repo, "CLAUDE.md", "AGENTS.md")
+    give_range(monkeypatch, base, commit(repo, {"AGENTS.md": FAULT + "[g](gone.md)\n"}))
+    assert hyg.main() == 1
+    err = capsys.readouterr().err
+    assert "CLAUDE.md: unfilled placeholder" in err
+    assert "CLAUDE.md: dangling reference to 'gone.md'" in err
+
+
+def test_range_link_case_must_match_at_its_end(repo, monkeypatch, capsys):
+    base = commit(repo, {})
+    end = commit(repo, {"docs/guide.md": "# guide\n", "README.md": "[g](docs/Guide.md)\n"})
+    give_range(monkeypatch, base, end)
+    assert hyg.main() == 1
+    assert "dangling reference to 'docs/Guide.md'" in capsys.readouterr().err
+
+
+def test_range_does_not_judge_links_into_a_submodule(repo, monkeypatch, capsys):
+    base = commit(repo, {})
+    add_entry(repo, "160000", "1" * 40, "vendor/lib")
+    end = commit(repo, {"README.md": "[a](vendor/lib) [b](vendor/lib/README.md)\n"})
+    give_range(monkeypatch, base, end)
+    assert hyg.main() == 0, capsys.readouterr().err
+
+
+def test_range_judges_a_symlinked_link_target_by_where_it_points(repo, monkeypatch, capsys):
+    base = commit(repo, {})
+    add_symlink(repo, "outside", "../elsewhere.md")
+    add_symlink(repo, "broken", "gone.md")
+    give_range(monkeypatch, base, commit(repo, {"README.md": "[o](outside) [b](broken)\n"}))
+    assert hyg.main() == 1
+    err = capsys.readouterr().err
+    assert "dangling reference to 'broken'" in err
+    assert "'outside'" not in err
+
+
 def test_without_a_range_committed_faults_are_not_read(repo, monkeypatch):
     commit(repo, {"CLAUDE.md": FAULT})
     assert hyg.main() == 0

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""check-in-hygiene — pre-commit hook for project-memory-template's scaffold.
+"""check-in-hygiene — pre-commit hook for a project's memory files.
 
 Blocks a commit, or a range of commits, when:
-  1. An added/modified scaffold file still contains unfilled
+  1. An added/modified memory file still contains unfilled
      template placeholder text (`[bracket text]` not immediately followed
      by `(` — i.e. not a markdown link) — 0000-adr-template.md is exempt,
      it's the copy source and is meant to keep its placeholders forever.
@@ -101,26 +101,51 @@ def read_changes(refs: Optional[tuple]) -> dict:
     return changes
 
 
+def object_at(ref: str, path: str) -> tuple:
+    """(kind, content) of `path` at `ref`, following symlinks as a checkout would.
+
+    kind is 'blob', 'tree', 'symlink' (one that leaves the repository) or None.
+    """
+    out = subprocess.run(
+        ["git", "cat-file", "--batch", "--follow-symlinks"],
+        input=f"{ref}:{path}\n".encode("utf-8"), capture_output=True, check=True,
+    ).stdout
+    header, _, body = out.partition(b"\n")
+    fields = header.split()
+    if len(fields) == 3 and fields[1] in (b"blob", b"tree"):
+        return fields[1].decode(), body[:int(fields[2])]
+    if len(fields) == 2 and fields[0] == b"symlink":
+        return "symlink", b""
+    return None, b""
+
+
+def in_submodule(ref: str, path: str) -> bool:
+    """Whether `path` is a submodule at `ref`, or lies inside one."""
+    out = subprocess.run(
+        ["git", "ls-tree", "-r", "-z", "--full-tree", ref],
+        capture_output=True, check=True,
+    ).stdout.decode("utf-8", errors="replace")
+    return any(
+        f"{path}/".startswith(entry.split("\t", 1)[1] + "/")
+        for entry in out.split("\0") if entry.startswith("160000 ")
+    )
+
+
 def read_file(root: Path, path: str, ref: Optional[str]) -> Optional[str]:
     """Text of `path` at `ref`, or in the working tree without one. None if absent."""
     if ref is None:
         full = root / path
         return full.read_text(encoding="utf-8", errors="ignore") if full.exists() else None
-    blob = subprocess.run(
-        ["git", "cat-file", "blob", f"{ref}:{path}"],
-        capture_output=True, encoding="utf-8", errors="ignore",
-    )
-    return None if blob.returncode else blob.stdout
+    kind, content = object_at(ref, path)
+    return content.decode("utf-8", errors="ignore") if kind == "blob" else None
 
 
 def target_exists(root: Path, target: Path, ref: Optional[str]) -> bool:
     if ref is None:
         return target.exists()
     rel = target.relative_to(root).as_posix()
-    return subprocess.run(
-        ["git", "cat-file", "-e", f"{ref}:{'' if rel == '.' else rel}"],
-        capture_output=True,
-    ).returncode == 0
+    # a symlink out of the repository or a submodule's content is not ours to judge
+    return object_at(ref, "" if rel == "." else rel)[0] is not None or in_submodule(ref, rel)
 
 
 def is_adr_path(path: str) -> bool:
@@ -167,7 +192,10 @@ def check_dangling_references(root: Path, changes: dict, ref: Optional[str] = No
         for link in MARKDOWN_LINK_RE.findall(text):
             if link.startswith(("http://", "https://", "#", "mailto:")):
                 continue
-            target = (full.parent / link.split("#")[0]).resolve()
+            linked = full.parent / link.split("#")[0]
+            # A range is judged by its own tree, so the working tree's symlinks
+            # and letter case must not rewrite the path.
+            target = linked.resolve() if ref is None else Path(os.path.normpath(linked))
             try:
                 target.relative_to(root)
             except ValueError:
