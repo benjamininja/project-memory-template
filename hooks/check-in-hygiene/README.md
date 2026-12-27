@@ -1,84 +1,67 @@
 # check-in-hygiene
 
-A [`pre-commit`](https://pre-commit.com) framework hook that scans this
-template's memory scaffold at commit time — the "check-in hygiene hook"
-noted as future work in this repo's root README Roadmap. Unlike the two
-hooks in `skills-plugins-hooks-agents/hooks/` (Claude-Code-native `settings.json`
-hooks), this is a `pre-commit` hook deliberately: it needs to catch **every**
-commit regardless of tool (terminal, IDE, Claude Code), not just ones Claude
-Code itself drives — the same reasoning `skills-plugins-hooks-agents`' ADR-0004
-already used for CI over a Claude-Code-only gate applies here.
+A [`pre-commit`](https://pre-commit.com) framework hook that checks a
+project's memory files. It is a `pre-commit` hook, and not a Claude Code
+`settings.json` hook, so that it catches commits from every tool (terminal,
+IDE, Claude Code). How to pin it and run its tests is in the
+[root README](../../README.md).
 
 ## What it blocks
 
-1. **Unfilled placeholders** — a staged (added/modified) `CLAUDE.md`,
-   `PLAN.md`, `GLOSSARY.md`, `.claude/memory/MEMORY.md`, or `docs/adr/*.md`
-   (except `0000-adr-template.md` itself, the copy source) that still
+1. **Unfilled placeholders**: an added or modified `CLAUDE.md`, `PLAN.md`,
+   `GLOSSARY.md`, `CONTEXT.md`, `.claude/memory/MEMORY.md`, or
+   `docs/adr/*.md` (except `0000-adr-template.md`, a copy source) that still
    contains bracket-style template text (`[Term]`, `[date]`, etc.) not
    forming a markdown link.
-2. **Dangling references** — `CLAUDE.md` or `README.md` linking
-   (`[text](path)`) to a relative path that doesn't exist on disk. Checked
-   whenever those two files change, **or** whenever a scaffold file is
-   deleted/renamed in the same commit — so deleting `GLOSSARY.md` without
-   touching `CLAUDE.md` still gets caught, since `CLAUDE.md`'s reference to
-   it just went stale.
+2. **Dangling references**: `CLAUDE.md` or `README.md` linking
+   (`[text](path)`) to a relative path that does not exist. Checked when
+   either of those two files changes, or when any file is deleted or renamed
+   in the same change.
 
-Both checks are scoped to what the **current commit** actually touches —
-a pre-existing stale file you aren't editing never blocks an unrelated
-commit. This intentionally does **not** attempt git-recency-based
-staleness detection ("hasn't been meaningfully updated in N commits") —
-that's fuzzy enough to produce false positives, which is exactly the kind
-of untrustworthy scaffolding `docs/graduating-tiers.md` already warns
-against. Deferred, not forgotten.
+Both checks start from what the current commit or range touches: a stale
+placeholder in a file you aren't editing never blocks an unrelated commit.
+A link that is already dead does block a commit that deletes or renames a
+file. There is no git-recency-based staleness detection and no offer to
+delete; the hook blocks with a message and you decide.
 
-There's no interactive "offer to delete" prompt in this first pass —
-`pre-commit` hooks need to behave the same at the terminal and in CI, so
-this blocks with a clear message and lets you decide (fill in or delete)
-yourself.
+## What it reads
 
-## Adopt in a consuming repo
+| Given | Changes | File content and link targets |
+|---|---|---|
+| Nothing (a commit) | the staged changes | the working tree |
+| `PRE_COMMIT_FROM_REF` and `PRE_COMMIT_TO_REF` | `FROM...TO` (from the merge base) | the commit at `TO` |
 
-Add to that repo's own `.pre-commit-config.yaml`:
+`pre-commit` sets the two variables for `pre-commit run --from-ref A --to-ref B`
+and at the `pre-push` stage. A range that cannot be read fails the run.
 
-```yaml
-repos:
-  - repo: https://github.com/benjamininja/project-memory-template
-    rev: <tag-or-commit-sha>
-    hooks:
-      - id: check-in-hygiene
-```
+A push that `pre-commit` treats as all files (a new branch whose history the
+remote does not have at all) sets no range, so the hook reads the staged
+changes.
 
-Requires `pre-commit` (`pip install pre-commit`, then `pre-commit install`
-in the consuming repo) — the first real tooling dependency this template
-has ever required, versus its previous copy-and-edit-markdown-only nature.
-The hook itself is pure Python stdlib (`re`, `pathlib`, `subprocess`) — no
-extra Python packages, no `jq`/`sqlite3`-style binary dependency.
+## When it starts
 
-It's a no-op (and doesn't even run) on any commit that doesn't touch one of
-the scaffold files above, so it costs nothing on ordinary code commits.
+On every commit, merge commit and push where `pre-commit` is installed for
+that Git hook, whatever files changed (`always_run`): `pre-commit` does not
+match deleted files against a hook's `files` pattern, so a change that only
+deletes would otherwise skip the check. It needs `pre-commit` 3.2.0 or later.
+It is Python standard library only.
 
 ## Verify
 
-From a repo with the scaffold copied in:
+In a repository that has pinned the hook, use a file name that is not taken:
 
 ```bash
-cp docs/adr/0000-adr-template.md docs/adr/0001-test.md
-git add docs/adr/0001-test.md
-python hooks/check-in-hygiene/check_in_hygiene.py
-# exit 1, lists the unfilled placeholders
+mkdir -p docs/adr
+printf '# [Title]\n' > docs/adr/9999-hygiene-test.md
+git add docs/adr/9999-hygiene-test.md
+pre-commit run check-in-hygiene
+# fails, naming the placeholder
 
-git reset docs/adr/0001-test.md && rm docs/adr/0001-test.md
+git reset docs/adr/9999-hygiene-test.md && rm docs/adr/9999-hygiene-test.md
 ```
 
 ## Tests
 
-Regression tests live in `tests/` at the template repo root and run in CI
-(`.github/workflows/test.yml`) on every PR. Locally:
-
-```bash
-pip install -e ".[test]"
-python -m pytest -q
-```
-
-Any false positive found in a real adoption should land here as a pinned
-case alongside its fix.
+Regression tests are in `tests/` at the repository root. Any false positive
+found in a real adoption should land there as a pinned case alongside its
+fix.

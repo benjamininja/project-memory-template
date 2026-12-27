@@ -8,4 +8,9 @@
   entry: check-in-hygiene
   language: python
   pass_filenames: false
+  # pre-commit never matches deleted files against `files`, so a change that
+  # only deletes would skip the hook and leave a dead link unreported.
+  always_run: true
+  stages: [pre-commit, pre-merge-commit, pre-push, manual]
+  minimum_pre_commit_version: '3.2.0'
   files: '(^|/)(CLAUDE\.md|README\.md|PLAN\.md|GLOSSARY\.md|CONTEXT\.md|docs/adr/.*\.md|\.claude/memory/MEMORY\.md)$'

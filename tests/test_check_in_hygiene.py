@@ -57,13 +57,23 @@ def test_is_adr_path(path, expected):
     assert hyg.is_adr_path(path) is expected
 
 
-# --- the hook's `files` pattern ----------------------------------------------
+# --- the hook's manifest -----------------------------------------------------
 
 @pytest.mark.parametrize("path", sorted(hyg.PLACEHOLDER_CHECK_FILES | {"CONTEXT.md"}))
 def test_hook_files_pattern_covers_placeholder_files(path):
     manifest = Path(__file__).parents[1] / ".pre-commit-hooks.yaml"
     pattern = re.search(r"^  files: '(.*)'$", manifest.read_text(encoding="utf-8"), re.M)
     assert re.search(pattern.group(1), path)
+
+
+def test_hook_starts_when_a_change_only_deletes_files():
+    # pre-commit never matches deleted files against `files`, so without
+    # always_run it skips the hook and a link left dead that way passes
+    manifest = Path(__file__).parents[1] / ".pre-commit-hooks.yaml"
+    text = manifest.read_text(encoding="utf-8")
+    assert "\n  always_run: true\n" in text
+    # always_run would otherwise also start it after a checkout, with a range
+    assert "\n  stages: [pre-commit, pre-merge-commit, pre-push, manual]\n" in text
 
 
 # --- integration: real staged changes in a temp git repo ---------------------
